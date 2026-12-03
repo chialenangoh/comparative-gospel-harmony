@@ -127,6 +127,7 @@
     var cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
     var ctx = cv.getContext('2d');
+    if (!ctx) return null;
     var grad = ctx.createLinearGradient(0, 0, W, H);
     grad.addColorStop(0, '#0d1f38'); grad.addColorStop(1, '#1d4066');
     ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
@@ -173,10 +174,20 @@
        score >= 11 ? 'Well done — and every answer above links to the event, so you can go deeper. ' :
        'A beginning — the Harmony itself is the best teacher. Start at Event 1 and walk with Him. ') +
       (isBest ? 'This is your new best score 🏆' : 'Your best remains ' + (best ? best.score : score) + ' of ' + QUESTIONS.length + '.');
-    var cv = makeScoreCard();
-    document.getElementById('quizCardImg').src = cv.toDataURL('image/png');
+    /* The score card is a bonus — if the canvas is unavailable for any
+       reason it must never cost the reader their results screen. */
+    var cv = null;
+    try { cv = makeScoreCard(); } catch (e) { cv = null; }
+    var cardImg = document.getElementById('quizCardImg');
     cardFile = null;
-    if (cv.toBlob) cv.toBlob(function (b) { if (b) { try { cardFile = new File([b], 'life-of-christ-quiz-score.png', { type: 'image/png' }); } catch (e) {} } }, 'image/png');
+    if (cv) {
+      cardImg.src = cv.toDataURL('image/png');
+      cardImg.hidden = false;
+      if (cv.toBlob) cv.toBlob(function (b) { if (b) { try { cardFile = new File([b], 'life-of-christ-quiz-score.png', { type: 'image/png' }); } catch (e) {} } }, 'image/png');
+    } else {
+      cardImg.removeAttribute('src');
+      cardImg.hidden = true;
+    }
     show(endEl);
     renderBest();
   }
@@ -200,8 +211,13 @@
     var text = '🧠 I scored ' + score + ' of ' + QUESTIONS.length + ' on the Life of Christ Quiz — can you beat me? ' + SITE_URL + '/quiz.html';
     var note = document.getElementById('quizShareNote');
     function fallback() {
+      var src = document.getElementById('quizCardImg').getAttribute('src');
+      if (!src) {
+        if (note) note.textContent = 'Sharing is not available in this browser.';
+        return;
+      }
       var a = document.createElement('a');
-      a.href = document.getElementById('quizCardImg').src;
+      a.href = src;
       a.download = 'life-of-christ-quiz-score.png';
       a.click();
       if (note) note.textContent = 'Sharing is not available in this browser, so your score card was downloaded — attach it anywhere.';

@@ -30,16 +30,17 @@
     return c.signal;
   }
 
-  function rest(method, path, body) {
+  function rest(method, path, body, opts) {
     var s = session();
     if (!s) return Promise.reject(new Error('signed-out'));
+    var wantRepresentation = !!(opts && opts.representation);
     return fetch(SB_URL + '/rest/v1/' + path, {
       method: method,
       headers: {
         apikey: SB_ANON,
         Authorization: 'Bearer ' + s.token,
         'Content-Type': 'application/json',
-        Prefer: 'return=minimal'
+        Prefer: wantRepresentation ? 'return=representation' : 'return=minimal'
       },
       body: body ? JSON.stringify(body) : undefined,
       signal: signal(9000)
@@ -49,7 +50,8 @@
         err.status = res.status;
         throw err;
       }
-      return method === 'GET' ? res.json() : null;
+      if (res.status === 204) return [];
+      return (method === 'GET' || wantRepresentation) ? res.json() : null;
     });
   }
 

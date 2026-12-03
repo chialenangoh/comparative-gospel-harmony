@@ -495,18 +495,41 @@
     });
     wireBlockButtons(box);
     box.querySelectorAll('[data-del]').forEach(function (b) {
-      b.addEventListener('click', function () {
-        var id = b.getAttribute('data-del');
-        if (!window.confirm('Delete this post from your stream?')) return;
-        A.rest('DELETE', 'activities?id=eq.' + id).then(function () {
-          feedItems = feedItems.filter(function (x) { return x.id !== id; });
-          renderFeed();
-        }).catch(function () {});
-      });
+      b.addEventListener('click', function () { deletePost(b.getAttribute('data-del'), b); });
     });
     Object.keys(openThreads).forEach(function (id) {
       if (openThreads[id]) { openThreads[id] = false; toggleThread(id); }
     });
+  }
+
+  /* Delete one of my posts. Two failure modes made this look broken:
+     comments/Amens referencing the post can make the database refuse
+     the delete (foreign key), and a delete the permissions quietly
+     match nothing of still returns "success" — the post reappeared on
+     the next load and every error was swallowed. So: clear the child
+     rows first (best effort), then delete asking for the deleted row
+     back, and only remove the card when a row really came back;
+     otherwise tell the reader plainly instead of doing nothing. */
+  function deletePost(id, btn) {
+    if (!window.confirm('Delete this post from your stream?')) return;
+    btn.disabled = true;
+    var cleanup = [
+      A.rest('DELETE', 'comments?activity_id=eq.' + id).catch(function () {}),
+      A.rest('DELETE', 'amens?activity_id=eq.' + id).catch(function () {})
+    ];
+    Promise.all(cleanup)
+      .then(function () {
+        return A.rest('DELETE', 'activities?id=eq.' + id, null, { representation: true });
+      })
+      .then(function (rows) {
+        if (!rows || !rows.length) throw new Error('not-deleted');
+        feedItems = feedItems.filter(function (x) { return x.id !== id; });
+        renderFeed();
+      })
+      .catch(function () {
+        btn.disabled = false;
+        window.alert('That post could not be deleted just now. Please try again in a moment.');
+      });
   }
 
   function toggleAmen(id, btn) {
