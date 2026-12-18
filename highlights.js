@@ -469,7 +469,16 @@
         var list2 = loadPage();
         list2.push(rec);
         savePage(list2);
-        if (window.GHActivity) GHActivity.post('highlight', null, { text: String(rec.text || '').slice(0, 180), color: color, page: location.pathname || '', ref: rec.ref || '', ver: rec.ver || '' });
+        if (window.GHActivity) {
+          /* API.Bible/Biblica terms: NKJV/NIV wording must not be
+             stored server-side, so for those versions the community
+             activity post carries only the reference, colour and
+             version — never the highlighted text. (The text and
+             offsets stay in the on-device record only.) */
+          var actPayload = { color: color, page: location.pathname || '', ref: rec.ref || '', ver: rec.ver || '' };
+          if (rec.ver !== 'NKJV' && rec.ver !== 'NIV') actPayload.text = String(rec.text || '').slice(0, 180);
+          GHActivity.post('highlight', null, actPayload);
+        }
         wrapOffsets(map, start, end, color, rec.id);
         try { window.getSelection().removeAllRanges(); } catch (e) { /* ignore */ }
       }

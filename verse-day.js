@@ -1,7 +1,9 @@
 /* Verse of the Day + shareable verse cards for the Gospel Harmony.
    The daily verse rotates deterministically through a curated list; its text
    is read from the page's own verse dictionaries, so it follows the reader's
-   chosen translation (KJV default). Cards are drawn on a canvas (1080x1350)
+   chosen translation among the bundled editions (KJV default; in NKJV/NIV
+   mode the dictionaries stay KJV and the card is labelled KJV — see
+   corpusLabel()). Cards are drawn on a canvas (1080x1350)
    in the site's navy/gold and shared via the Web Share API or download. */
 (function () {
   'use strict';
@@ -46,6 +48,18 @@
 
   function versionName() {
     return (window.BibleTranslation && window.BibleTranslation.name) || 'King James Version';
+  }
+
+  /* The bundled verse corpus this file reads follows the reader's
+     version only for the bundled translations (translations.js swaps
+     the dictionaries for WEB/ASV/ES). In NKJV/NIV mode the corpus
+     stays KJV — the API text is swapped into reader verse elements
+     only, never into these dictionaries — so the honest label for
+     corpus text in those modes is the King James Version. */
+  function corpusLabel() {
+    var cur = window.BibleTranslation && window.BibleTranslation.current;
+    if (cur === 'NKJV' || cur === 'NIV') return 'King James Version';
+    return versionName();
   }
 
   function todaysVerse() {
@@ -98,7 +112,7 @@
     ctx.fillText(refLabel, W / 2, y + 44);
     ctx.font = '24px Georgia, serif';
     ctx.fillStyle = '#bcd0e8';
-    ctx.fillText(verLabel || versionName(), W / 2, y + 88);
+    ctx.fillText(verLabel || corpusLabel(), W / 2, y + 88);
     if (contextLine) {
       ctx.font = 'italic 25px Georgia, serif';
       ctx.fillStyle = '#e8dcbb';
@@ -116,7 +130,7 @@
 
   function resolveVotd(entry) {
     var live = verseText(entry.key);
-    if (live) return { text: live, label: versionName() };
+    if (live) return { text: live, label: corpusLabel() };
     return { text: entry.kjv, label: 'King James Version' };
   }
 

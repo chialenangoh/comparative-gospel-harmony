@@ -277,11 +277,63 @@
   var history = [];
   try { history = JSON.parse(localStorage.getItem(STORE) || '[]'); } catch (e) { history = []; }
 
+  /* Cached API text must be cleared within 14 days — the rule the
+     chapter/passage cache in api-translations.js follows — so stored
+     chat history is timestamped, and on load any entry older than
+     13 days has its swapped-in NKJV/NIV verse-card text re-rendered
+     to the card's KJV text (rebuilt from the library event the card
+     links to) or the card removed when it cannot be rebuilt; the
+     stored Biblica attribution line goes with the API text it
+     belonged to. Entries saved before timestamps existed count as
+     expired, so no pre-fix NIV/NKJV wording lingers indefinitely. */
+  var HISTORY_TTL_MS = 13 * 24 * 60 * 60 * 1000;
+  function scrubStoredApiCards(html) {
+    if (typeof html !== 'string' || html.indexOf('data-vshown') === -1) return html;
+    var tmp = document.createElement('div');
+    tmp.innerHTML = html;
+    tmp.querySelectorAll('.vcard[data-vshown]').forEach(function (card) {
+      var shown = card.getAttribute('data-vshown');
+      if (shown !== 'NKJV' && shown !== 'NIV') return;
+      var link = card.querySelector('a[href*="#event-"]');
+      var evNum = link ? (/#event-(\d+[A-Z]?)/.exec(link.getAttribute('href') || '') || [])[1] : null;
+      var refEl = card.querySelector('.vref');
+      var m = refEl ? /^(\S+)\s/.exec(refEl.textContent || '') : null;
+      var vc = null;
+      if (evNum && m) {
+        vc = verseCard(evNum, m[1], parseInt(card.getAttribute('data-vchapter'), 10),
+          parseInt(card.getAttribute('data-vfrom'), 10), parseInt(card.getAttribute('data-vto'), 10));
+      }
+      var vt = card.querySelector('.vtext');
+      var vv = card.querySelector('.vver');
+      if (vc && vt) {
+        vt.textContent = '“' + vc.text + '”';
+        if (vv) vv.textContent = 'KJV';
+        card.removeAttribute('data-vshown');
+      } else {
+        card.remove();
+      }
+    });
+    if (!tmp.querySelector('.vcard[data-vshown]')) {
+      tmp.querySelectorAll('.api-attribution').forEach(function (el) { el.remove(); });
+    }
+    return tmp.innerHTML;
+  }
+  var historyScrubbed = false;
+  history.forEach(function (m) {
+    if (!m || typeof m.html !== 'string') return;
+    var t = typeof m.t === 'number' ? m.t : 0;
+    if (Date.now() - t > HISTORY_TTL_MS) {
+      var cleaned = scrubStoredApiCards(m.html);
+      if (cleaned !== m.html) { m.html = cleaned; historyScrubbed = true; }
+    }
+  });
+  if (historyScrubbed) { try { localStorage.setItem(STORE, JSON.stringify(history.slice(-30))); } catch (e) {} }
+
   function save() {
     try { localStorage.setItem(STORE, JSON.stringify(history.slice(-30))); } catch (e) {}
   }
   function pushMsg(who, html) {
-    history.push({ who: who, html: html });
+    history.push({ who: who, html: html, t: Date.now() });
     save();
     renderMsg(who, html);
   }
@@ -300,6 +352,20 @@
   function refreshStored(div) {
     var idx = Array.prototype.indexOf.call(thread.children, div);
     if (idx >= 0 && history[idx]) { history[idx].html = div.innerHTML; save(); }
+  }
+  /* API.Bible requires the Biblica attribution to sit alongside the
+     Scripture it covers: when a card in this message is re-rendered
+     in NKJV/NIV, the version's attribution line is appended to the
+     message once, visibly — the picker's collapsed "About" panel is
+     not enough on its own. */
+  function ensureMsgAttribution(div) {
+    var api = window.BibleApiTranslations;
+    if (!api || !api.ATTRIBUTION || !api.ATTRIBUTION[VERSION]) return;
+    if (div.querySelector('.api-attribution')) return;
+    var p = document.createElement('p');
+    p.className = 'api-attribution';
+    p.textContent = api.ATTRIBUTION[VERSION];
+    div.appendChild(p);
   }
   function setCardText(card, text, label) {
     var vt = card.querySelector('.vtext');
@@ -330,7 +396,7 @@
       }
       if (window.BibleApiTranslations && window.BibleApiTranslations.fetchPassageText) {
         window.BibleApiTranslations.fetchPassageText(code, chapter, from, to).then(function (text) {
-          if (text) { setCardText(card, text, VERSION); refreshStored(div); }
+          if (text) { setCardText(card, text, VERSION); ensureMsgAttribution(div); refreshStored(div); }
           else showApiNotice();
         }).catch(function () { showApiNotice(); });
       } else {
@@ -552,7 +618,7 @@
     setTimeout(function () {
       typing.remove();
       var i = history.length; /* keep history in sync: replace placeholder flow by direct push */
-      history.push({ who: 'guide', html: html });
+      history.push({ who: 'guide', html: html, t: Date.now() });
       save();
       renderMsg('guide', html);
     }, 650 + Math.random() * 450);

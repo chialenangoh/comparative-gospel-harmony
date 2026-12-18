@@ -30,6 +30,25 @@
   if (!code || !Object.prototype.hasOwnProperty.call(BIBLES, code)) return;
   const bibleId = BIBLES[code];
   const TTL_MS = 13 * 24 * 60 * 60 * 1000; // 13 days; ABS licence: clear cache within 14 days
+  /* ---------- FUMS (Fair Use Management System) ----------
+     API.Bible requires every web app displaying API Scripture to
+     report usage through FUMS. The documented v3 pattern is used:
+     the tracker script below (loaded here because this loader only
+     runs in NKJV/NIV mode — the only modes that display API text),
+     content requests carry fums-version=3, and each response's
+     meta.fumsToken is reported with fums('trackView', token)
+     whenever its text is displayed. Cache entries keep their token
+     so displays served from the on-device cache are reported too. */
+  window.fumsData = window.fumsData || [];
+  window.fums = window.fums || function () { window.fumsData.push(arguments); };
+  const fumsScript = document.createElement('script');
+  fumsScript.src = 'https://pkg.api.bible/fumsV3.min.js';
+  fumsScript.async = true;
+  (document.head || document.documentElement).appendChild(fumsScript);
+  function reportFums(token) {
+    if (!token || typeof window.fums !== 'function') return;
+    try { window.fums('trackView', token); } catch {}
+  }
   /* v2 prefix (2026-11-21): chapters cached by the old fragment-joining
      parser contain joined words ("Andit", "flesh;Your"); the new prefix
      orphans those entries so every chapter is re-fetched and re-parsed. */
@@ -54,11 +73,11 @@
         localStorage.removeItem(CACHE_PREFIX + apiChapterId(siteCode, chapter));
         return null;
       }
-      return entry.verses;
+      return { verses: entry.verses, fumsToken: typeof entry.f === 'string' ? entry.f : null };
     } catch { return null; }
   }
-  function writeCache(siteCode, chapter, verses) {
-    try { localStorage.setItem(CACHE_PREFIX + apiChapterId(siteCode, chapter), JSON.stringify({ t: Date.now(), verses })); } catch {}
+  function writeCache(siteCode, chapter, verses, fumsToken) {
+    try { localStorage.setItem(CACHE_PREFIX + apiChapterId(siteCode, chapter), JSON.stringify({ t: Date.now(), verses, f: fumsToken || null })); } catch {}
   }
 
   /* ---------- API.Bible chapter JSON -> { "JHN.3.16": "text", ... } ----------
@@ -104,12 +123,13 @@
 
   async function fetchChapter(siteCode, chapter) {
     const url = 'https://api.scripture.api.bible/v1/bibles/' + bibleId + '/chapters/' + apiChapterId(siteCode, chapter) +
-      '?content-type=json&include-notes=false&include-titles=false&include-chapter-numbers=false&include-verse-numbers=false&include-verse-spans=false';
+      '?content-type=json&include-notes=false&include-titles=false&include-chapter-numbers=false&include-verse-numbers=false&include-verse-spans=false&fums-version=3';
     const res = await fetch(url, { headers: { 'api-key': API_KEY } });
     if (!res.ok) throw new Error('API.Bible HTTP ' + res.status);
-    const verses = parseChapter(await res.json());
+    const json = await res.json();
+    const verses = parseChapter(json);
     if (!Object.keys(verses).length) throw new Error('API.Bible chapter had no verse text');
-    return verses;
+    return { verses, fumsToken: (json && json.meta && json.meta.fumsToken) || null };
   }
 
   /* ---------- DOM swapping ---------- */
@@ -145,6 +165,7 @@
     if (!entry || entry.state !== 'done') return;
     const parts = key.split(' ');
     const prefix = apiBook(parts[0]) + '.' + parts[1] + '.';
+    let swapped = 0;
     for (const el of document.querySelectorAll(VERSE_SELECTOR)) {
       if (el.dataset.apiVersion === code) continue;
       const k = el.getAttribute('data-scripture-key');
@@ -152,8 +173,9 @@
       const p = k.split(' ');
       if (p.length !== 3 || p[0] !== parts[0] || p[1] !== parts[1]) continue;
       const text = entry.verses[prefix + p[2]];
-      if (text) swapVerse(el, text); // verses the API chapter lacks keep their KJV text
+      if (text) { swapVerse(el, text); swapped++; } // verses the API chapter lacks keep their KJV text
     }
+    if (swapped) reportFums(entry.fumsToken); // the chapter's text is now on display
     ensureAttribution();
   }
   function showNotice() {
@@ -175,9 +197,9 @@
       const key = queue.shift();
       const parts = key.split(' ');
       try {
-        const verses = await fetchChapter(parts[0], parts[1]);
-        chapters.set(key, { state: 'done', verses });
-        writeCache(parts[0], parts[1], verses);
+        const result = await fetchChapter(parts[0], parts[1]);
+        chapters.set(key, { state: 'done', verses: result.verses, fumsToken: result.fumsToken });
+        writeCache(parts[0], parts[1], result.verses, result.fumsToken);
         applyChapter(key);
       } catch {
         chapters.set(key, { state: 'failed', verses: null }); // no retry loops this session
@@ -191,7 +213,7 @@
     if (chapters.has(key)) return;
     const cached = readCache(siteCode, chapter);
     if (cached) {
-      chapters.set(key, { state: 'done', verses: cached });
+      chapters.set(key, { state: 'done', verses: cached.verses, fumsToken: cached.fumsToken });
       applyChapter(key);
       return;
     }
@@ -244,21 +266,26 @@
       const raw = localStorage.getItem(PASSAGE_CACHE_PREFIX + passageId);
       if (raw) {
         const entry = JSON.parse(raw);
-        if (entry && typeof entry.t === 'number' && typeof entry.text === 'string' && Date.now() - entry.t <= TTL_MS) return entry.text;
+        if (entry && typeof entry.t === 'number' && typeof entry.text === 'string' && Date.now() - entry.t <= TTL_MS) {
+          reportFums(typeof entry.f === 'string' ? entry.f : null); // cached text is being displayed again
+          return entry.text;
+        }
         localStorage.removeItem(PASSAGE_CACHE_PREFIX + passageId);
       }
     } catch {}
     const url = 'https://api.scripture.api.bible/v1/bibles/' + bibleId + '/passages/' + passageId +
-      '?content-type=text&include-verse-numbers=false';
+      '?content-type=text&include-verse-numbers=false&fums-version=3';
     const res = await fetch(url, { headers: { 'api-key': API_KEY } });
     if (!res.ok) return null;
     const json = await res.json();
     const text = json && json.data && typeof json.data.content === 'string'
       ? json.data.content.replace(/\s+/g, ' ').trim() : '';
     if (!text) return null;
-    try { localStorage.setItem(PASSAGE_CACHE_PREFIX + passageId, JSON.stringify({ t: Date.now(), text })); } catch {}
+    const fumsToken = (json && json.meta && json.meta.fumsToken) || null;
+    try { localStorage.setItem(PASSAGE_CACHE_PREFIX + passageId, JSON.stringify({ t: Date.now(), text, f: fumsToken })); } catch {}
+    reportFums(fumsToken);
     return text;
   }
 
-  window.BibleApiTranslations = { code, parseChapter, BOOK_FIX, fetchPassageText };
+  window.BibleApiTranslations = { code, parseChapter, BOOK_FIX, fetchPassageText, ATTRIBUTION };
 })();

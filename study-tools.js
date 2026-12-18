@@ -28,7 +28,12 @@
     return `${names[parts[0]] || parts[0]} ${parts[1]}:${parts[2]}`;
   }
   async function share(title, text) {
-    const payload = `${title} (${window.BibleTranslation?.current || 'KJV'})\n\n${text}\n\nShared from Comparative Gospel Harmony`;
+    const version = window.BibleTranslation?.current || 'KJV';
+    let payload = `${title} (${version})\n\n${text}\n\nShared from Comparative Gospel Harmony`;
+    /* NKJV/NIV text leaves the app only with its copyright line
+       attached (API.Bible attribution requirement). */
+    const attribution = window.BibleApiTranslations?.ATTRIBUTION?.[version];
+    if ((version === 'NKJV' || version === 'NIV') && attribution) payload += `\n\n${attribution}`;
     try {
       if (navigator.share) { await navigator.share({ title, text: payload }); return; }
       await navigator.clipboard.writeText(payload);

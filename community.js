@@ -401,7 +401,11 @@
       return 'bookmarked <a href="index.html#event-' + esc(n) + '">' + label + '</a>';
     }
     if (it.type === 'highlight') {
-      return 'highlighted <span class="comm-quote">“' + esc(p.text || '') + '”</span>';
+      /* NKJV/NIV highlights post no text (API.Bible terms forbid
+         server-side storage of that wording) — show the reference
+         and version instead of an empty quote. */
+      if (p.text) return 'highlighted <span class="comm-quote">“' + esc(p.text) + '”</span>';
+      return 'highlighted a passage' + (p.ref ? ' — <strong class="comm-ref">' + esc(p.ref) + '</strong>' : '') + (p.ver ? ' (' + esc(p.ver) + ')' : '');
     }
     if (it.type === 'plan') {
       return 'completed <strong>Day ' + esc(p.day || '') + '</strong> of the ' + esc(p.plan || 'reading plan');
