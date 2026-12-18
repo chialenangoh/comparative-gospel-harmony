@@ -6,7 +6,13 @@
    and kept in view, a progress bar and "Verse N of M" line show exactly
    where you are, and when a chapter ends the next chapter starts on its
    own — so a reader can listen through the whole Bible page by page.
-   Progress (last position + chapters completed) is kept on the device. */
+   Progress (last position + chapters completed) is kept on the device.
+
+   API.Bible/Biblica terms: listening audio in this app is the King
+   James Version, so while the NKJV or NIV is selected the device voice
+   never reads the on-screen text aloud — only chapters with a recorded
+   KJV reading play. In every other version the device voice reads the
+   version on screen, as before. */
 (function () {
   'use strict';
 
@@ -115,6 +121,16 @@
     return (info && CA[info.id]) ? CA[info.id] : null;
   }
   function inAudioMode() { return !!audioEntry(); }
+
+  /* True while an API.Bible version (NKJV/NIV) is selected: the text
+     on screen is API text, which the device voice must not read aloud. */
+  function apiMode() {
+    var cur = (window.BibleTranslation && window.BibleTranslation.current) || '';
+    return cur === 'NKJV' || cur === 'NIV';
+  }
+  /* Device-voice listening is blocked only when the chapter has no
+     recorded KJV reading to play instead. */
+  function voiceBlocked() { return apiMode() && !inAudioMode(); }
 
   function getAudio() {
     if (audioEl) return audioEl;
@@ -401,6 +417,7 @@
 
   function startAt(verseIndex, withIntro) {
     if (inAudioMode()) { startAudioAt(verseIndex, withIntro); return; }
+    if (apiMode()) return; // device voice never reads API (NKJV/NIV) text aloud
     if (!synth || !verses.length) return;
     token++;
     synth.cancel();
@@ -454,6 +471,7 @@
       return;
     }
     if (!synth) return;
+    if (apiMode()) return; // no device-voice playback in NKJV/NIV mode
     if (playing && !paused) {
       paused = true;
       synth.pause();
@@ -533,12 +551,16 @@
   function applyModeUI() {
     if (!bar) return;
     var e = audioEntry();
+    var blocked = voiceBlocked();
     var note = bar.querySelector('.lb-note');
     if (note) {
       note.textContent = e
         ? 'Read aloud by a real narrator voice, in the King James Version. When a chapter ends, the next one begins — keep listening through the whole Bible. Your place is saved on this device.'
-        : 'Read aloud verse by verse with your device\u2019s voice, in the version on screen. When a chapter ends, the next one begins — keep listening through the whole Bible. Your place is saved on this device.';
+        : blocked
+          ? 'Listening in this app is the King James Version, so the device voice does not read the ' + ((window.BibleTranslation && window.BibleTranslation.current) || '') + ' aloud. Chapters with a recorded KJV reading still play here; switch to the KJV to hear any chapter read aloud.'
+          : 'Read aloud verse by verse with your device\u2019s voice, in the version on screen. When a chapter ends, the next one begins — keep listening through the whole Bible. Your place is saved on this device.';
     }
+    if (playBtn) playBtn.disabled = blocked || (!synth && !Object.keys(CA).length);
     var opts = bar.querySelector('.lb-opts');
     if (opts) opts.style.display = e ? 'none' : '';
   }
@@ -546,6 +568,9 @@
   /* ---------- chapter changes ---------- */
   function refreshChapter() {
     applyModeUI();
+    // Auto-advance may land on a chapter with no recorded KJV reading;
+    // in NKJV/NIV mode the device voice must not take over from there.
+    if (playing && voiceBlocked()) stopAll(false);
     verses = verseList();
     if (autoAdvance) {
       autoAdvance = false;
