@@ -10,8 +10,12 @@
 
    API.Bible/Biblica terms: listening audio in this app is the King
    James Version, so while the NKJV or NIV is selected the device voice
-   never reads the on-screen text aloud — only chapters with a recorded
-   KJV reading play. In every other version the device voice reads the
+   never reads that version's text aloud. Instead it reads the same
+   chapter from the bundled KJV text (loaded from the OT_VERSE_TEXT /
+   NT_VERSE_TEXT data the reader itself renders from), verse by verse
+   and in step with the on-screen highlighting, so Listen works on
+   every chapter. Chapters with a recorded KJV reading still play the
+   recording. In every other version the device voice reads the
    version on screen, as before. */
 (function () {
   'use strict';
@@ -128,9 +132,38 @@
     var cur = (window.BibleTranslation && window.BibleTranslation.current) || '';
     return cur === 'NKJV' || cur === 'NIV';
   }
-  /* Device-voice listening is blocked only when the chapter has no
-     recorded KJV reading to play instead. */
-  function voiceBlocked() { return apiMode() && !inAudioMode(); }
+  /* KJV fallback mode: an API version is on screen and the chapter has
+     no recorded reading, so the device voice reads the bundled KJV
+     text of the same chapter instead of the on-screen text. The KJV
+     text comes from the same data files the reader renders from
+     (OT_VERSE_TEXT / NT_VERSE_TEXT, keyed "GEN 1 1"), which are always
+     bundled with the app — no network fetch is involved. */
+  function kjvFallbackMode() { return apiMode() && !inAudioMode(); }
+  var kjvTexts = null; // KJV strings for the current chapter, by verse index
+  function refreshKjvTexts() {
+    kjvTexts = null;
+    if (!kjvFallbackMode()) return;
+    var info = chapterInfo();
+    var data = (page === 'new-testament.html' ? window.NT_VERSE_TEXT : window.OT_VERSE_TEXT)
+      || window.OT_VERSE_TEXT || window.NT_VERSE_TEXT;
+    if (!info || !data || !verses.length) return;
+    var out = [];
+    var any = false;
+    for (var i = 0; i < verses.length; i++) {
+      var t = data[info.code + ' ' + info.chapter + ' ' + (i + 1)];
+      t = (typeof t === 'string') ? t.replace(/\s+/g, ' ').trim() : '';
+      if (t) any = true;
+      out.push(t);
+    }
+    if (any) kjvTexts = out;
+  }
+  /* The text to speak for a verse: the bundled KJV string in fallback
+     mode (the on-screen NKJV/NIV text is never spoken), otherwise the
+     on-screen verse text exactly as before. */
+  function speechText(i) {
+    if (kjvFallbackMode()) return (kjvTexts && kjvTexts[i]) || '';
+    return verses[i] ? verseText(verses[i]) : '';
+  }
 
   function getAudio() {
     if (audioEl) return audioEl;
@@ -405,7 +438,7 @@
     highlight();
     updateUI();
     savePosition();
-    var text = verseText(verses[idx]);
+    var text = speechText(idx);
     if (!text) { idx++; speakVerse(); return; }
     speak(text, function () {
       if (!playing) return;
@@ -417,8 +450,18 @@
 
   function startAt(verseIndex, withIntro) {
     if (inAudioMode()) { startAudioAt(verseIndex, withIntro); return; }
-    if (apiMode()) return; // device voice never reads API (NKJV/NIV) text aloud
-    if (!synth || !verses.length) return;
+    if (!verses.length) return;
+    if (kjvFallbackMode()) {
+      // The device voice reads the bundled KJV text of this chapter —
+      // never the on-screen NKJV/NIV text. If that text is somehow
+      // unavailable, say so plainly instead of leaving a dead button.
+      refreshKjvTexts();
+      if (!synth || !kjvTexts) {
+        statusEl.textContent = 'Sorry — the reading for this chapter could not be loaded. Please reload the page and try Listen again.';
+        return;
+      }
+    }
+    if (!synth) return;
     token++;
     synth.cancel();
     idx = Math.max(0, Math.min(verseIndex, verses.length - 1));
@@ -471,7 +514,6 @@
       return;
     }
     if (!synth) return;
-    if (apiMode()) return; // no device-voice playback in NKJV/NIV mode
     if (playing && !paused) {
       paused = true;
       synth.pause();
@@ -551,27 +593,27 @@
   function applyModeUI() {
     if (!bar) return;
     var e = audioEntry();
-    var blocked = voiceBlocked();
     var note = bar.querySelector('.lb-note');
     if (note) {
       note.textContent = e
         ? 'Read aloud by a real narrator voice, in the King James Version. When a chapter ends, the next one begins — keep listening through the whole Bible. Your place is saved on this device.'
-        : blocked
-          ? 'Listening in this app is the King James Version, so the device voice does not read the ' + ((window.BibleTranslation && window.BibleTranslation.current) || '') + ' aloud. Chapters with a recorded KJV reading still play here; switch to the KJV to hear any chapter read aloud.'
+        : kjvFallbackMode()
+          ? 'This chapter will be read aloud in the King James Version. Switch the version above to KJV to follow along word for word.'
           : 'Read aloud verse by verse with your device\u2019s voice, in the version on screen. When a chapter ends, the next one begins — keep listening through the whole Bible. Your place is saved on this device.';
     }
-    if (playBtn) playBtn.disabled = blocked || (!synth && !Object.keys(CA).length);
+    if (playBtn) playBtn.disabled = (!synth && !Object.keys(CA).length);
     var opts = bar.querySelector('.lb-opts');
     if (opts) opts.style.display = e ? 'none' : '';
   }
 
   /* ---------- chapter changes ---------- */
   function refreshChapter() {
-    applyModeUI();
-    // Auto-advance may land on a chapter with no recorded KJV reading;
-    // in NKJV/NIV mode the device voice must not take over from there.
-    if (playing && voiceBlocked()) stopAll(false);
     verses = verseList();
+    // In NKJV/NIV mode the speech source is the bundled KJV text of
+    // the chapter now on screen; rebuild it for every chapter change
+    // (including auto-advance) before playback continues.
+    refreshKjvTexts();
+    applyModeUI();
     if (autoAdvance) {
       autoAdvance = false;
       idx = 0;
@@ -594,6 +636,7 @@
   /* ---------- init ---------- */
   buildBar();
   verses = verseList();
+  refreshKjvTexts();
   applyModeUI();
   updateUI();
   showResume();
